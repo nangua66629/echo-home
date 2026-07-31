@@ -1,10 +1,7 @@
-// Lazy Supabase client + the minimal typed surface the adapter/auth use.
+// echo-home · Supabase client · supports both env vars AND localStorage config
 //
-// The client is created on first use via a dynamic import, so @supabase/supabase-js
-// lands in an async chunk — a deployment that never selects the supabase adapter
-// never loads it at runtime. We model only the few calls we make (a narrow
-// structural type) and cast the real client through `unknown`, so this file does
-// not depend on the package's full generated types. See docs/SELF-HOST.md.
+// Priority: localStorage (echo-sb-url / echo-sb-key) > .env vars
+// This lets users configure Supabase from the settings UI without redeploy.
 
 export type SbRow = {
   id: string;
@@ -19,7 +16,6 @@ export interface SbResponse<T> {
   error: { message: string } | null;
 }
 
-// One loose chainable/thenable builder covers from()/select()/eq()/neq()/upsert()/delete().
 export interface SbBuilder<T> extends PromiseLike<SbResponse<T>> {
   select(columns?: string): SbBuilder<T>;
   eq(column: string, value: unknown): SbBuilder<T>;
@@ -46,21 +42,63 @@ export interface SbClient {
   auth: SbAuth;
 }
 
-export const STORE_TABLE = "store_rows";
-export const STORE_COLS = "id, collection, created_at, updated_at, data";
+export const STORE_TABLE = 'store_rows';
+export const STORE_COLS = 'id, collection, created_at, updated_at, data';
+
+// ── Config from localStorage (echo-home extension) ──────
+
+const LS_URL_KEY = 'echo-sb-url';
+const LS_KEY_KEY = 'echo-sb-key';
+
+export function getSupabaseConfig(): { url: string; key: string } | null {
+  // 1. Try localStorage (browser-side settings UI)
+  if (typeof window !== 'undefined') {
+    try {
+      const url = localStorage.getItem(LS_URL_KEY)?.trim();
+      const key = localStorage.getItem(LS_KEY_KEY)?.trim();
+      if (url && key) return { url, key };
+    } catch {}
+  }
+  // 2. Fallback to env vars (original kimi-room behaviour)
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (url && key) return { url, key };
+  return null;
+}
+
+export function setSupabaseConfig(url: string, key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LS_URL_KEY, url.trim());
+    localStorage.setItem(LS_KEY_KEY, key.trim());
+  } catch {}
+}
+
+export function clearSupabaseConfig(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(LS_URL_KEY);
+    localStorage.removeItem(LS_KEY_KEY);
+  } catch {}
+}
+
+// ── Lazy client ──────────────────────────────────────────
 
 let _client: SbClient | null = null;
 
+export function resetSupabaseClient(): void {
+  _client = null;
+}
+
 export async function getSupabase(): Promise<SbClient> {
   if (_client) return _client;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) {
+  const cfg = getSupabaseConfig();
+  if (!cfg) {
     throw new Error(
-      "supabase adapter: set NEXT_PUBLIC_SUPABASE_URL + NEXT_PUBLIC_SUPABASE_ANON_KEY (see docs/SELF-HOST.md)",
+      'Supabase 未配置 · 在设置页填入 URL 和 Anon Key, 或设置环境变量 NEXT_PUBLIC_SUPABASE_URL + NEXT_PUBLIC_SUPABASE_ANON_KEY',
     );
   }
-  const { createClient } = await import("@supabase/supabase-js");
-  _client = createClient(url, key) as unknown as SbClient;
+  const { createClient } = await import('@supabase/supabase-js');
+  _client = createClient(cfg.url, cfg.key) as unknown as SbClient;
   return _client;
 }

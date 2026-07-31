@@ -45,6 +45,16 @@ import {
   setActiveCharacterId,
   getCurrentCharacter,
 } from "@/lib/character";
+import {
+  getAdapterType,
+  setAdapterType,
+} from "@/lib/stores";
+import {
+  getSupabaseConfig,
+  setSupabaseConfig,
+  clearSupabaseConfig,
+  resetSupabaseClient,
+} from "@/lib/stores/supabase-client";
 import { RoomLayoutEditor } from "@/components/backstage/RoomLayoutEditor";
 
 type Toast = { msg: string; tone: "ok" | "err" } | null;
@@ -92,6 +102,9 @@ export default function SettingsPage() {
   const [toast, setToast] = useState<Toast>(null);
   const [demoOn, setDemoOn] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [adapterType, setAdapterTypeState] = useState<'idb' | 'supabase'>('idb');
+  const [sbUrl, setSbUrl] = useState('');
+  const [sbKey, setSbKey] = useState('');
 
   useEffect(() => {
     setTitle(getAppTitle());
@@ -101,6 +114,9 @@ export default function SettingsPage() {
     setLLM(loadLLMSettings());
     setMeds(loadMedButtons());
     setDemoOn(isDemoOn());
+    setAdapterTypeState(getAdapterType());
+    const sbCfg = getSupabaseConfig();
+    if (sbCfg) { setSbUrl(sbCfg.url); setSbKey(sbCfg.key); }
     refreshPortraits();
   }, []);
 
@@ -731,16 +747,116 @@ export default function SettingsPage() {
         </p>
       </section>
 
-      {/* ── Adapter picker (stub) ─────────────────────── */}
+      {/* ── Storage backend picker ──────────────────── */}
       <section className="mt-24 max-w-md mx-auto flex flex-col gap-4">
-        <h2 className={labelCls}>记忆后端</h2>
-        <p className={helpCls}>
-          现用 IndexedDB · 本地 · 0 配置. NotionAdapter / SupabaseAdapter 后续 ·
-          在这里切到云同步.
-        </p>
-        <div className="text-xs text-current/40 italic">
-          Notion · Supabase · custom adapter · TBD
+        <h2 className={labelCls}>存储后端</h2>
+        <div className="flex gap-2">
+          {(['idb', 'supabase'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                // adapter switch
+                setAdapterType(t);
+                setAdapterTypeState(t);
+                flash(t === 'supabase' ? '已切换到 Supabase' : '已切换到本地存储');
+              }}
+              className={`px-4 py-1.5 border text-[10px] tracking-widest uppercase rounded-sm transition-colors ${
+                adapterType === t
+                  ? 'border-current text-current bg-current/10'
+                  : 'border-current/20 text-current/40 hover:border-current/50'
+              }`}
+            >
+              {t === 'idb' ? '本地 IndexedDB' : 'Supabase 云同步'}
+            </button>
+          ))}
         </div>
+        <p className={helpCls}>
+          {adapterType === 'idb'
+            ? '当前：本地 IndexedDB · 数据只在浏览器里 · 0 配置'
+            : '当前：Supabase · 数据存云端 · 双端同步'}
+        </p>
+
+        {adapterType === 'supabase' && (
+          <div className="flex flex-col gap-3 mt-2">
+            <label className="flex flex-col gap-1">
+              <span className={helpCls}>Supabase Project URL</span>
+              <input
+                type="url"
+                value={sbUrl}
+                onChange={(e) => setSbUrl(e.target.value)}
+                placeholder="https://xxxxx.supabase.co"
+                className={`${inputCls} font-mono text-sm`}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className={helpCls}>Anon Key (public)</span>
+              <input
+                type="password"
+                value={sbKey}
+                onChange={(e) => setSbKey(e.target.value)}
+                placeholder="eyJhbGci..."
+                autoComplete="off"
+                className={`${inputCls} font-mono text-sm`}
+              />
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!sbUrl.trim() || !sbKey.trim()) {
+                    flash('填 URL 和 Key', 'err');
+                    return;
+                  }
+                  setSupabaseConfig(sbUrl, sbKey);
+                  resetSupabaseClient();
+                  flash('Supabase 配置已保存');
+                }}
+                className={buttonCls}
+              >
+                保存 Supabase 配置
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearSupabaseConfig();
+                  resetSupabaseClient();
+                  setSbUrl('');
+                  setSbKey('');
+                  flash('Supabase 配置已清除');
+                }}
+                className={`${buttonCls} text-current/40`}
+              >
+                清除
+              </button>
+            </div>
+            <details className="mt-2">
+              <summary className={`${helpCls} cursor-pointer`}>建表 SQL（在 Supabase SQL Editor 里执行）</summary>
+              <pre className="mt-2 p-3 bg-black/30 border border-current/10 rounded text-[10px] font-mono text-current/70 overflow-x-auto whitespace-pre">
+{`-- store_rows: kimi-room / echo-home 通用存储表
+create table store_rows (
+  id          text not null,
+  collection  text not null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  data        jsonb not null default '{}'::jsonb,
+  primary key (id, collection)
+);
+
+-- RLS: 每个用户只能看自己的数据
+alter table store_rows enable row level security;
+
+create policy "users_own_data" on store_rows
+  for all
+  using (auth.uid() = (data->>'owner')::uuid)
+  with check (auth.uid() = (data->>'owner')::uuid);
+
+-- 索引
+create index idx_store_rows_collection on store_rows (collection);`}
+              </pre>
+            </details>
+          </div>
+        )}
       </section>
 
       {/* ── Room layout (assemble landing blocks) ────── */}
