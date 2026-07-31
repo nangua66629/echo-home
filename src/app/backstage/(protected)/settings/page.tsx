@@ -39,6 +39,12 @@ import {
   setCharName,
   setUserName,
 } from "@/lib/template";
+import {
+  CHARACTERS,
+  getActiveCharacterId,
+  setActiveCharacterId,
+  getCurrentCharacter,
+} from "@/lib/character";
 import { RoomLayoutEditor } from "@/components/backstage/RoomLayoutEditor";
 
 type Toast = { msg: string; tone: "ok" | "err" } | null;
@@ -69,7 +75,8 @@ function saveMedButtons(list: MedButton[]) {
 export default function SettingsPage() {
   const [title, setTitle] = useState(APP_TITLE_DEFAULT);
   const [charName, setCharNameState] = useState(CHAR_NAME_DEFAULT);
-  const [userName, setUserNameState] = useState("you");
+  const [userName, setUserNameState] = useState('宝贝');
+  const [activeCharId, setActiveCharIdState] = useState(CHARACTERS[0].id);
   const [llm, setLLM] = useState<LLMSettings>({
     profiles: [],
     activeProfileId: "",
@@ -88,6 +95,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     setTitle(getAppTitle());
+    setActiveCharIdState(getActiveCharacterId());
     setCharNameState(getCharName());
     setUserNameState(getUserName());
     setLLM(loadLLMSettings());
@@ -303,21 +311,57 @@ export default function SettingsPage() {
           </span>
         </label>
 
-        {/* ── Char name (template sub) ──────────────────── */}
-        <label className="flex flex-col gap-2">
-          <span className={labelCls}>TA 的名字</span>
-          <input
-            type="text"
-            value={charName}
-            onChange={(e) => setCharNameState(e.target.value)}
-            placeholder={CHAR_NAME_DEFAULT}
-            className={`${inputCls} font-serif text-lg`}
-          />
-          <span className={helpCls}>
-            在 <code>{"{{char}}"}</code> / <code>{"{{char name}}"}</code> 占位符里被替换
-            · 用在 keepsake note 占位、chat 人设、LLM prompt.
-          </span>
-        </label>
+        {/* ── 角色切换 ──────────────────────────────── */}
+      <label className="flex flex-col gap-2">
+        <span className={labelCls}>当前角色</span>
+        <div className="flex gap-1">
+          {CHARACTERS.map((ch) => (
+            <button
+              key={ch.id}
+              type="button"
+              onClick={() => {
+                setActiveCharacterId(ch.id);
+                setActiveCharIdState(ch.id);
+                // 刷新显示的 charName
+                const key = `echo-char-name-${ch.id}`;
+                let name = ch.name;
+                try { name = localStorage.getItem(key) ?? ch.name; } catch {}
+                setCharNameState(name);
+              }}
+              className={`px-3 py-1.5 border text-[10px] tracking-widest uppercase rounded-sm transition-colors ${
+                ch.id === activeCharId
+                  ? 'border-current text-current bg-current/10'
+                  : 'border-current/20 text-current/40 hover:border-current/50'
+              }`}
+            >
+              {ch.label}
+            </button>
+          ))}
+        </div>
+        <span className={helpCls}>
+          切换后聊天页的角色名、系统提示词、头像会随之改变。
+        </span>
+      </label>
+
+      {/* ── Char name (template sub, per-role) ──────────── */}
+      <label className="flex flex-col gap-2">
+        <span className={labelCls}>TA 的名字</span>
+        <input
+          type="text"
+          value={charName}
+          onChange={(e) => {
+            setCharNameState(e.target.value);
+            // 直接写对应角色的 LS
+            try { localStorage.setItem(`echo-char-name-${activeCharId}`, e.target.value); } catch {}
+          }}
+          placeholder={getCurrentCharacter().name}
+          className={`${inputCls} font-serif text-lg`}
+        />
+        <span className={helpCls}>
+          在 <code>{'{{char}}'}</code> 占位符里被替换
+          · 用在 chat 人设、LLM prompt.
+        </span>
+      </label>
 
         {/* ── User name ─────────────────────────────────── */}
         <label className="flex flex-col gap-2">

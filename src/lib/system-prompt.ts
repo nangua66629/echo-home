@@ -1,50 +1,52 @@
-// V2 system prompt + memory injection · 给 /chat 用.
-// SP 存 localStorage `kimi-system-prompt`.
-// Memory inject toggle 存 `kimi-memory-inject` (default ON).
-// Built context: sp (template substituted) + all active memories joined, capped at MEM_BUDGET.
+// V3 system prompt + memory injection · echo-home dual-character aware
+// SP 存储委托给 character.ts（分角色 localStorage）
+// Memory inject toggle 仍共享（所有角色共用记忆注入开关）
 
-import { memoryStore } from "@/lib/stores";
-import { tmpl } from "@/lib/template";
+import { memoryStore } from '@/lib/stores';
+import { tmpl } from '@/lib/template';
+import { getSystemPrompt as _getSP, setSystemPrompt as _setSP } from '@/lib/character';
 
-const SP_KEY = "kimi-system-prompt";
-const INJECT_KEY = "kimi-memory-inject";
+const INJECT_KEY = 'echo-memory-inject';
 const MEM_BUDGET = 5000; // 字 cap on injected memory text
 
+// ── SP 读写（委托） ──────────────────────────────────────
+
 export function getSystemPrompt(): string {
-  if (typeof localStorage === "undefined") return "";
-  return localStorage.getItem(SP_KEY) ?? "";
+  return _getSP();
 }
 
 export function setSystemPrompt(s: string): void {
-  if (typeof localStorage === "undefined") return;
-  if (s.trim()) localStorage.setItem(SP_KEY, s);
-  else localStorage.removeItem(SP_KEY);
+  _setSP(s);
 }
 
+// ── Memory inject toggle ──────────────────────────────────
+
 export function isMemoryInjectOn(): boolean {
-  if (typeof localStorage === "undefined") return true;
-  return localStorage.getItem(INJECT_KEY) !== "0";
+  if (typeof localStorage === 'undefined') return true;
+  return localStorage.getItem(INJECT_KEY) !== '0';
 }
 
 export function setMemoryInject(on: boolean): void {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(INJECT_KEY, on ? "1" : "0");
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(INJECT_KEY, on ? '1' : '0');
 }
 
+// ── Build system message ──────────────────────────────────
+
 export type SystemMessageBundle = {
-  text: string; // full assembled system message · empty string if nothing to inject
-  spChars: number; // SP length (post-template-sub)
-  memCount: number; // count of memories actually injected (after budget cap)
-  memChars: number; // total chars of injected memory text
-  memTotalActive: number; // total active memory count (before budget cap)
+  text: string;
+  spChars: number;
+  memCount: number;
+  memChars: number;
+  memTotalActive: number;
 };
 
 export async function buildSystemMessage(): Promise<SystemMessageBundle> {
   const rawSP = getSystemPrompt();
-  const sp = rawSP.trim() ? tmpl(rawSP) : "";
+  const sp = rawSP.trim() ? tmpl(rawSP) : '';
   const spChars = sp.length;
 
-  let memText = "";
+  let memText = '';
   let memCount = 0;
   let memChars = 0;
   let memTotalActive = 0;
@@ -65,7 +67,7 @@ export async function buildSystemMessage(): Promise<SystemMessageBundle> {
       memChars = next;
     }
     if (parts.length > 0) {
-      memText = `\n\n## 背景记忆\n${parts.join("\n\n")}`;
+      memText = `\n\n## 背景记忆\n${parts.join('\n\n')}`;
     }
   }
 
@@ -73,13 +75,8 @@ export async function buildSystemMessage(): Promise<SystemMessageBundle> {
   return { text, spChars, memCount, memChars, memTotalActive };
 }
 
-// Helper for any "AI speaks in character" LLM call (chat / calendar fox /
-// study 共读 / etc.). Returns SP (template-substituted) + memory injection
-// + optional per-call instruction. Use as system message.
-//
-// Pattern:
-//   const sys = await buildCharacterContext("你看看 {{user}} 今天的日历, 给一句话评价...");
-//   const text = await llmGenerate(prompt, sys, opts);
+// ── Character context helper ──────────────────────────────
+
 export async function buildCharacterContext(
   extraInstruction?: string,
 ): Promise<string> {
@@ -91,8 +88,8 @@ export async function buildCharacterContext(
   return `${sys.text}\n\n---\n\n${trimmed}`;
 }
 
-// Lightweight stats for status display (drawer) — same numbers as
-// buildSystemMessage but without producing the full text payload.
+// ── Stats (no full text build) ───────────────────────────
+
 export async function getSystemContextStats(): Promise<{
   spChars: number;
   memInjectOn: boolean;
